@@ -58,7 +58,7 @@ Ein **strikt defensiver** Full-Stack-Codesicherheits-Skill für **Google Antigra
 # macOS / Linux
 chmod +x ./install.sh && ./install.sh
 
-# Automatisierte Testsuite ausführen (8/8 PASS)
+# Automatisierte Testsuite ausführen (12/12 PASS)
 python code-security-defense/scripts/test_security_suite.py -v
 
 # Statisches 4-Säulen-Sicherheitsaudit starten

@@ -18,6 +18,7 @@ import json
 import re
 import ssl
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -86,11 +87,42 @@ SECRET_QUERY_KEYS = frozenset(
 FORBIDDEN_TLDS = (".onion", ".i2p", ".local", ".internal", ".corp", ".lan", ".home", ".arpa")
 
 
+_IPV4_PART_RX = re.compile(r"0[xX][0-9a-fA-F]*|[0-9]+")
+
+
+def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
+    """Read an IPv4 host the way browsers and inet_aton do: 127.1, 2130706433, 0177.0.0.1, 0x7f000001."""
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return None
+    nums: list[int] = []
+    for part in parts:
+        if not _IPV4_PART_RX.fullmatch(part):
+            return None
+        try:
+            if part[:2] in ("0x", "0X"):
+                nums.append(int(part[2:] or "0", 16))
+            elif len(part) > 1 and part[0] == "0":
+                nums.append(int(part, 8))
+            else:
+                nums.append(int(part))
+        except ValueError:
+            return None
+    if any(n > 255 for n in nums[:-1]) or nums[-1] >= 256 ** (5 - len(nums)):
+        return None
+    value = nums[-1]
+    for idx, n in enumerate(nums[:-1]):
+        value += n << (8 * (3 - idx))
+    return ipaddress.IPv4Address(value)
+
+
 def verify_url_policy(raw_url: str) -> dict:
     """Pre-screen a URL before submitting to VirusTotal MCP or opening it."""
     parsed = urllib.parse.urlparse(raw_url.strip())
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = (parsed.hostname or "").lower()
+    # Browsers fold full-width digits and the other IDNA dot characters before resolving the host.
+    host = unicodedata.normalize("NFKC", host).replace("\u3002", ".").rstrip(".")
     reasons: list[str] = []
 
     if scheme not in {"https", "http"}:
@@ -109,7 +141,7 @@ def verify_url_policy(raw_url: str) -> dict:
             "reasons": ["Missing hostname"],
         }
 
-    if any(host.endswith(tld) for tld in FORBIDDEN_TLDS) or host == "localhost":
+    if any(host.endswith(tld) for tld in FORBIDDEN_TLDS) or host == "localhost" or host.endswith(".localhost"):
         return {
             "url": raw_url,
             "policy_verdict": "BLOCK_ILLEGAL_OR_INTERNAL_HOST",
@@ -120,6 +152,10 @@ def verify_url_policy(raw_url: str) -> dict:
     # Block private/loopback/link-local IP addresses (SSRF & internal disclosure guard)
     try:
         ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        # Short, integer, octal and hex spellings reach the same address as the dotted form.
+        ip_obj = _legacy_ipv4(host)
+    if ip_obj is not None:
         if not ip_obj.is_global:
             return {
                 "url": raw_url,
@@ -128,8 +164,20 @@ def verify_url_policy(raw_url: str) -> dict:
                 "reasons": [f"Private/loopback/reserved IP blocked: {ip_obj}"],
             }
         reasons.append("Raw public IP detected — run virustotal_virustotal get_ip_report before any interaction.")
-    except ValueError:
-        pass
+    elif _IPV4_PART_RX.fullmatch(host.rsplit(".", 1)[-1]):
+        return {
+            "url": raw_url,
+            "policy_verdict": "BLOCK_INVALID_HOST",
+            "vt_action": "DO_NOT_SUBMIT",
+            "reasons": [f"Host ends in a number but is not a valid IP address: {host}"],
+        }
+    elif "." not in host:
+        return {
+            "url": raw_url,
+            "policy_verdict": "BLOCK_ILLEGAL_OR_INTERNAL_HOST",
+            "vt_action": "DO_NOT_SUBMIT",
+            "reasons": [f"Single-label host name resolves only on a local network: {host}"],
+        }
 
     # Check for credentials or secret query params (VirusTotal disclosure safety!)
     if parsed.username or parsed.password:

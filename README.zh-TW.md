@@ -58,7 +58,7 @@
 # macOS / Linux
 chmod +x ./install.sh && ./install.sh
 
-# 執行單元與對抗測試（8/8 通過）
+# 執行單元與對抗測試（12/12 通過）
 python code-security-defense/scripts/test_security_suite.py -v
 
 # 執行靜態安全稽核

@@ -63,7 +63,7 @@
 # macOS / Linux
 chmod +x ./install.sh && ./install.sh
 
-# 运行自动化单元测试与对抗测试（8/8 通过）
+# 运行自动化单元测试与对抗测试（12/12 通过）
 python code-security-defense/scripts/test_security_suite.py -v
 
 # 运行四大支柱静态代码审计

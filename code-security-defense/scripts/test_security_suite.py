@@ -269,6 +269,57 @@ class TestSecurityAuditor(unittest.TestCase):
                 self.assertIn(expected, rule_ids)
 
 
+class TestSecurityAuditorCoverage(unittest.TestCase):
+    """Verify that paths the auditor does not read are listed and lower the coverage."""
+
+    def test_skipped_dirs_and_large_files_are_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "dist").mkdir()
+            (root / "dist" / "bundle.py").write_text("import os\nos.system(cmd)\n", encoding="utf-8")
+            (root / ".git").mkdir()
+            (root / "big.txt").write_bytes(b"a\n" * (security_auditor.MAX_FILE_BYTES // 2 + 1))
+
+            report = security_auditor.audit_target(root)
+            reasons = {Path(e["path"]).name: e["reason"] for e in report["not_scanned"]}
+            self.assertEqual(report["coverage"], "PARTIAL")
+            self.assertIn("dist", reasons)
+            self.assertIn("big.txt", reasons)
+            self.assertNotIn(".git", reasons)
+            self.assertEqual(len(report["skipped_metadata_dirs"]), 1)
+            markdown = security_auditor.render_markdown(report)
+            self.assertIn("## Not Scanned", markdown)
+            self.assertNotIn("No static findings detected", markdown)
+
+            full = security_auditor.audit_target(root, include_build_dirs=True)
+            self.assertNotIn("dist", {Path(e["path"]).name for e in full["not_scanned"]})
+            self.assertTrue(any(f["file"].endswith("bundle.py") for f in full["findings"]))
+
+    def test_symlink_is_not_followed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            secret = Path(outside) / "outside.py"
+            secret.write_text("import os\nos.system(cmd)\n", encoding="utf-8")
+            try:
+                (root / "link.py").symlink_to(secret)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are not available on this system")
+
+            report = security_auditor.audit_target(root)
+            self.assertEqual(report["summary"]["total_findings"], 0, msg=json.dumps(report, indent=2))
+            self.assertEqual(report["coverage"], "PARTIAL")
+            self.assertEqual(report["not_scanned"][0]["reason"], "symlink (not followed)")
+
+    def test_clean_tree_reports_full_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+            report = security_auditor.audit_target(root)
+            self.assertEqual(report["coverage"], "FULL")
+            self.assertIn("No static findings detected", security_auditor.render_markdown(report))
+
+
 class TestIntelRefreshPolicy(unittest.TestCase):
     """Verify Gate 1 URL safety pre-flight policy & manifest extraction."""
 
@@ -296,6 +347,29 @@ class TestIntelRefreshPolicy(unittest.TestCase):
         self.assertEqual(
             intel_refresh.verify_url_policy("https://new-security-blog.example.net/article")["policy_verdict"],
             "REQUIRES_LIVE_VT_PREFLIGHT",
+        )
+
+    def test_url_policy_blocks_other_spellings_of_internal_hosts(self) -> None:
+        for url in (
+            "http://127.1/admin",
+            "http://2130706433/",
+            "http://0177.0.0.1/",
+            "http://0x7f000001/",
+            "http://0x7f.0.0.1/",
+            "http://10.1/",
+            "http://\uff11\uff12\uff17.0.0.1/",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(intel_refresh.verify_url_policy(url)["policy_verdict"], "BLOCK_NON_GLOBAL_IP")
+        for url in ("http://intranet/wiki", "http://build01:8080/", "http://app.localhost/"):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    intel_refresh.verify_url_policy(url)["policy_verdict"], "BLOCK_ILLEGAL_OR_INTERNAL_HOST"
+                )
+        self.assertEqual(intel_refresh.verify_url_policy("http://1.2.3.999/")["policy_verdict"], "BLOCK_INVALID_HOST")
+        # A public address in integer form (8.8.8.8) is still treated as a public raw IP.
+        self.assertEqual(
+            intel_refresh.verify_url_policy("https://134744072/")["policy_verdict"], "REQUIRES_LIVE_VT_PREFLIGHT"
         )
 
     def test_manifest_dependency_extraction(self) -> None:

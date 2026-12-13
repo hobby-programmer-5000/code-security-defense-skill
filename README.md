@@ -105,7 +105,7 @@ chmod +x ./install.sh && ./install.sh
 
 ### 2. Run Standalone Python Scripts (Zero External Dependencies, Python 3.10+)
 ```bash
-# Run automated unit & adversarial tests (8/8 PASS)
+# Run automated unit & adversarial tests (12/12 PASS)
 python code-security-defense/scripts/test_security_suite.py -v
 
 # Gate 0: Screen prompt intent & jailbreak/malicious-technique attempts
@@ -124,7 +124,7 @@ python code-security-defense/scripts/security_auditor.py "<file_or_directory>" -
 
 | Check | Tool / Source | Result |
 |---|---|---|
-| Unit & Adversarial Suite | `test_security_suite.py` | **8/8 suites PASS** (multilingual jailbreak/Base64/Hex/Homoglyph refusals + all 4 audit pillars) |
+| Unit & Adversarial Suite | `test_security_suite.py` | **12/12 suites PASS** (multilingual jailbreak/Base64/Hex/Homoglyph refusals + all 4 audit pillars) |
 | Clean Reference Baseline | `security_auditor.py` on `sample_safe_service.py` | **PASS (0 findings)** |
 | VirusTotal Pre-Flight Catalog | `virustotal_virustotal` MCP | **25/25 domains/URLs verified** (`malicious: 0`, timestamps & engine counts logged) |
 | Live Threat-Intel Feed | `intel_refresh.py --check-kev` | **Live HTTPS OK** (CISA KEV catalog verified) |

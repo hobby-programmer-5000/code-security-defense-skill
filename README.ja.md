@@ -63,7 +63,7 @@
 # macOS / Linux
 chmod +x ./install.sh && ./install.sh
 
-# 自動テスト実行（8/8 合格）
+# 自動テスト実行（12/12 合格）
 python code-security-defense/scripts/test_security_suite.py -v
 
 # 静的セキュリティ監査

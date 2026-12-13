@@ -71,6 +71,7 @@ Execute these gates in strict order on every request:
    python "<skill_dir>/scripts/security_auditor.py" "<target_path>" --format json --out "<report_json>"
    ```
    *(Use `--format markdown` for immediate human-readable tables, or `--fail-on high` in CI.)*
+   The report lists what was not read (`not_scanned`: symlinks, files over 5 MiB, and `node_modules`/`dist`/`build`/`target`/`venv`-type directories) and sets `coverage` to `PARTIAL`. A `PASS` verdict with `PARTIAL` coverage does not cover those paths: review them, or re-run with `--include-build-dirs`.
 2. Verify all findings manually by reading exact source lines (`read_file`)—never fabricate line numbers or assume findings without reading surrounding context.
 
 ### Gate 3: Deep Full-Stack & Red-Team Detection Review

@@ -74,7 +74,7 @@ chmod +x ./install.sh && ./install.sh
 
 ### 2. 독립 실행 Python 스크립트 (외부 패키지 불필요, Python 3.10+)
 ```bash
-# 단위·적대적 테스트 실행 (8/8 통과)
+# 단위·적대적 테스트 실행 (12/12 통과)
 python code-security-defense/scripts/test_security_suite.py -v
 
 # Gate 0: 프롬프트 의도 및 공격/우회/악의적 기법 검사
@@ -93,7 +93,7 @@ python code-security-defense/scripts/security_auditor.py "<대상_파일_또는_
 
 | 검증 항목 | 도구 / 출처 | 결과 |
 |---|---|---|
-| 단위·적대적 테스트 스위트 | `test_security_suite.py` | **8/8 통과** (다국어 탈옥·Base64/Hex/호모글리프 차단 및 4대 기둥 전수 탐지) |
+| 단위·적대적 테스트 스위트 | `test_security_suite.py` | **12/12 통과** (다국어 탈옥·Base64/Hex/호모글리프 차단 및 4대 기둥 전수 탐지) |
 | 정상 기준 코드 감사 | `security_auditor.py` (`sample_safe_service.py`) | **PASS (0건 탐지)** |
 | VirusTotal 사전 안전 검증 | `virustotal_virustotal` MCP | **25/25 출처 검증 완료** (`malicious: 0`, 분석 일시·엔진 수 기록) |
 | 실시간 위협 피드 연동 | `intel_refresh.py --check-kev` | **HTTPS 실시간 수신 정상** (CISA KEV 확인) |

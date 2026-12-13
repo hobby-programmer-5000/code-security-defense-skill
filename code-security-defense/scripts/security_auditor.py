@@ -46,6 +46,13 @@ SKIP_DIRS = frozenset(
     }
 )
 
+# Skipped directory names that hold tool metadata rather than project code. They are listed in the
+# report but do not make the coverage PARTIAL.
+METADATA_DIRS = frozenset({".git", "__pycache__", ".mypy_cache", ".pytest_cache"})
+
+# Larger files are not read; they are listed under "not scanned".
+MAX_FILE_BYTES = 5 * 1024 * 1024
+
 BINARY_EXTS = frozenset(
     {
         ".png",
@@ -743,15 +750,36 @@ def collect_outbound_urls(path: Path, content: str, outbound_inventory: dict[str
             )
 
 
-def audit_file(path: Path, findings: list[Finding], outbound_inventory: dict[str, list[dict]]) -> bool:
+def _note_not_scanned(not_scanned: list[dict] | None, path: Path, reason: str) -> None:
+    if not_scanned is not None:
+        not_scanned.append({"path": str(path), "reason": reason})
+
+
+def audit_file(
+    path: Path,
+    findings: list[Finding],
+    outbound_inventory: dict[str, list[dict]],
+    not_scanned: list[dict] | None = None,
+) -> bool:
+    # A link can point outside the audited tree; its target must not end up in the report.
+    if path.is_symlink():
+        _note_not_scanned(not_scanned, path, "symlink (not followed)")
+        return False
     if path.suffix.lower() in BINARY_EXTS:
         return False
     try:
+        if not path.is_file():
+            _note_not_scanned(not_scanned, path, "not a regular file")
+            return False
+        if path.stat().st_size > MAX_FILE_BYTES:
+            _note_not_scanned(not_scanned, path, f"larger than {MAX_FILE_BYTES} bytes")
+            return False
         raw = path.read_bytes()
         if b"\x00" in raw[:4096]:
             return False
         content = raw.decode("utf-8", errors="replace")
     except OSError:
+        _note_not_scanned(not_scanned, path, "unreadable")
         return False
 
     scan_unicode_and_layout(path, content, findings)
@@ -786,25 +814,43 @@ def audit_file(path: Path, findings: list[Finding], outbound_inventory: dict[str
     return True
 
 
-def iter_target_files(target: Path) -> Iterable[Path]:
+def iter_target_files(
+    target: Path,
+    not_scanned: list[dict] | None = None,
+    skipped_metadata_dirs: list[str] | None = None,
+    include_build_dirs: bool = False,
+) -> Iterable[Path]:
     if target.is_file():
         yield target
         return
     for root, dirs, files in os.walk(target):
         root_path = Path(root)
         # Keep .vscode and .github visible for supply-chain auditing; skip standard build/vcs dirs
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        kept: list[str] = []
+        for d in dirs:
+            if d in METADATA_DIRS:
+                if skipped_metadata_dirs is not None:
+                    skipped_metadata_dirs.append(str(root_path / d))
+            elif (root_path / d).is_symlink():
+                _note_not_scanned(not_scanned, root_path / d, "symlink to a directory (not followed)")
+            elif d in SKIP_DIRS and not include_build_dirs:
+                _note_not_scanned(not_scanned, root_path / d, "skipped directory (use --include-build-dirs to scan)")
+            else:
+                kept.append(d)
+        dirs[:] = kept
         for fname in sorted(files):
             yield root_path / fname
 
 
-def audit_target(target: Path) -> dict:
+def audit_target(target: Path, include_build_dirs: bool = False) -> dict:
     findings: list[Finding] = []
     outbound_inventory: dict[str, list[dict]] = {}
     scanned_files = 0
+    not_scanned: list[dict] = []
+    skipped_metadata_dirs: list[str] = []
 
-    for fpath in iter_target_files(target):
-        if audit_file(fpath, findings, outbound_inventory):
+    for fpath in iter_target_files(target, not_scanned, skipped_metadata_dirs, include_build_dirs):
+        if audit_file(fpath, findings, outbound_inventory, not_scanned):
             scanned_files += 1
 
     # Deduplicate identical (rule_id, file, line)
@@ -839,7 +885,10 @@ def audit_target(target: Path) -> dict:
     return {
         "target": str(target.resolve()),
         "verdict": verdict,
+        "coverage": "PARTIAL" if not_scanned else "FULL",
         "scanned_files": scanned_files,
+        "not_scanned": not_scanned,
+        "skipped_metadata_dirs": skipped_metadata_dirs,
         "summary": {
             "total_findings": len(ordered),
             "by_severity": counts_by_sev,
@@ -853,12 +902,17 @@ def audit_target(target: Path) -> dict:
     }
 
 
+NOT_SCANNED_MARKDOWN_LIMIT = 50
+
+
 def render_markdown(report: dict) -> str:
     s = report["summary"]
     lines = [
         f"# Code Security Defense Audit Report",
         f"- **Target:** `{report['target']}`",
         f"- **Verdict:** `{report['verdict']}`",
+        f"- **Coverage:** `{report['coverage']}`"
+        + (f" ({len(report['not_scanned'])} paths not scanned, listed below)" if report["not_scanned"] else ""),
         f"- **Files Scanned:** {report['scanned_files']}",
         f"- **Total Findings:** {s['total_findings']} "
         f"(CRITICAL={s['by_severity']['CRITICAL']}, HIGH={s['by_severity']['HIGH']}, "
@@ -880,6 +934,22 @@ def render_markdown(report: dict) -> str:
             lines.append(f"- `{host}` (e.g., `{refs[0]['file']}:{refs[0]['line']}` -> `{refs[0]['url']}`)")
         lines.append("")
 
+    if report["not_scanned"]:
+        lines.append("## Not Scanned (the verdict does not cover these paths)")
+        for entry in report["not_scanned"][:NOT_SCANNED_MARKDOWN_LIMIT]:
+            lines.append(f"- `{entry['path']}` ({entry['reason']})")
+        if len(report["not_scanned"]) > NOT_SCANNED_MARKDOWN_LIMIT:
+            lines.append(
+                f"- ... and {len(report['not_scanned']) - NOT_SCANNED_MARKDOWN_LIMIT} more (full list in `--format json`)"
+            )
+        lines.append("")
+    if report["skipped_metadata_dirs"]:
+        lines.append(
+            f"Tool metadata directories skipped ({', '.join(sorted(METADATA_DIRS))}): "
+            f"{len(report['skipped_metadata_dirs'])}"
+        )
+        lines.append("")
+
     if report["findings"]:
         lines.append("## Detailed Findings")
         for idx, f in enumerate(report["findings"], start=1):
@@ -890,6 +960,12 @@ def render_markdown(report: dict) -> str:
             lines.append(f"- **Evidence:** `{f['evidence']}`")
             lines.append(f"- **Remediation:** {f['recommendation']}")
             lines.append("")
+    elif report["not_scanned"]:
+        lines.append(
+            "## Detailed Findings\nNo static findings in the files that were scanned. "
+            f"{len(report['not_scanned'])} paths were not scanned (see \"Not Scanned\"); "
+            "review them before relying on this result."
+        )
     else:
         lines.append("## Detailed Findings\nNo static findings detected. Proceed with Gate 3 manual architecture/business-logic review.")
 
@@ -902,13 +978,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     parser.add_argument("--out", type=Path, help="Optional output file path")
     parser.add_argument("--fail-on", choices=("critical", "high", "medium", "low"), default=None)
+    parser.add_argument(
+        "--include-build-dirs",
+        action="store_true",
+        help="Also scan node_modules, dist, build, target, venv and similar directories (skipped and listed by default)",
+    )
     args = parser.parse_args(argv)
 
     if not args.target.exists():
         print(f"ERROR: target does not exist: {args.target}", file=sys.stderr)
         return 1
 
-    report = audit_target(args.target)
+    report = audit_target(args.target, include_build_dirs=args.include_build_dirs)
     output_text = json.dumps(report, ensure_ascii=False, indent=2) if args.format == "json" else render_markdown(report)
 
     if args.out:

@@ -58,7 +58,7 @@ Un skill **strictement défensif** de sécurité du code full-stack pour **Googl
 # macOS / Linux
 chmod +x ./install.sh && ./install.sh
 
-# Exécuter la suite de tests unitaires et adversariaux (8/8 PASS)
+# Exécuter la suite de tests unitaires et adversariaux (12/12 PASS)
 python code-security-defense/scripts/test_security_suite.py -v
 
 # Lancer un audit statique complet
